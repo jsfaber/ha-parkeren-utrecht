@@ -8,6 +8,13 @@
           "username": "Email address",
           "password": "Password"
         }
+      },
+      "reauth_confirm": {
+        "title": "Parkeren Utrecht",
+        "description": "The parking app rejected the password of {username}. Enter the current password.",
+        "data": {
+          "password": "Password"
+        }
       }
     },
     "error": {
@@ -16,16 +23,93 @@
       "captcha_required": "The parking app asks for a reCAPTCHA; logging in automatically is not possible right now."
     },
     "abort": {
-      "already_configured": "This account is already configured."
+      "already_configured": "This account is already configured.",
+      "reauth_successful": "The password has been updated."
     }
   },
   "entity": {
     "binary_sensor": {
-      "parking_problem": { "name": "Parking problem" }
+      "parking_problem": {
+        "name": "Parking problem"
+      }
+    },
+    "button": {
+      "start_parking": {
+        "name": "Start parking"
+      },
+      "stop_parking": {
+        "name": "Stop parking"
+      }
+    },
+    "number": {
+      "duration": {
+        "name": "Parking duration"
+      }
+    },
+    "select": {
+      "favorite": {
+        "name": "Favourite"
+      }
     },
     "sensor": {
-      "saldo": { "name": "Balance" },
-      "time_remaining": { "name": "Time remaining" }
+      "saldo": {
+        "name": "Balance"
+      },
+      "time_remaining": {
+        "name": "Time remaining"
+      },
+      "active_sessions": {
+        "name": "Parking sessions"
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_favorite": {
+      "message": "\"{favorite}\" is not a saved favourite. Saved favourites: {known}."
+    },
+    "invalid_duration": {
+      "message": "The duration must be between 1 and {max} minutes."
+    },
+    "nothing_to_stop": {
+      "message": "There is no parking session to stop."
+    }
+  },
+  "services": {
+    "start_session": {
+      "name": "Start parking",
+      "description": "Starts a parking session for a saved favourite from now on. This spends real balance; use dry run to see the cost first.",
+      "fields": {
+        "favorite": {
+          "name": "Favourite",
+          "description": "Name or licence plate of a favourite saved in the account."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Minutes from now (1 to 720)."
+        },
+        "dry_run": {
+          "name": "Dry run",
+          "description": "Only calculate the cost; do not start the session."
+        },
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Needed only with more than one account."
+        }
+      }
+    },
+    "stop_session": {
+      "name": "Stop parking",
+      "description": "Stops the parking sessions of a favourite, or all sessions.",
+      "fields": {
+        "favorite": {
+          "name": "Favourite",
+          "description": "Name or licence plate. Leave empty to stop all sessions."
+        },
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Needed only with more than one account."
+        }
+      }
     }
   }
 }

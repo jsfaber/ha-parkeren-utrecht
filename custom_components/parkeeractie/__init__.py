@@ -2,14 +2,96 @@
 
 from __future__ import annotations
 
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+import probatio as vol
+
+from homeassistant.const import (
+    ATTR_CONFIG_ENTRY_ID,
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    Platform,
+)
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
+from homeassistant.helpers import config_validation as cv, service
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.typing import ConfigType
 
 from .api import ParkeeractieClient
+from .const import DEFAULT_DURATION_MINUTES, DOMAIN
 from .coordinator import ParkeeractieConfigEntry, ParkeeractieCoordinator
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.NUMBER,
+    Platform.SELECT,
+    Platform.SENSOR,
+]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+START_SCHEMA = vol.Schema(
+    {
+        vol.Required("favorite"): cv.string,
+        vol.Optional("duration", default=DEFAULT_DURATION_MINUTES): vol.Coerce(int),
+        vol.Optional("dry_run", default=False): cv.boolean,
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+    }
+)
+STOP_SCHEMA = vol.Schema(
+    {
+        vol.Optional("favorite"): cv.string,
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+    }
+)
+
+
+def get_coordinator(
+    hass: HomeAssistant, entry_id: str | None
+) -> ParkeeractieCoordinator:
+    """Return the coordinator of the given entry, or of the only loaded one."""
+    entry: ParkeeractieConfigEntry = service.async_get_config_entry(
+        hass, DOMAIN, entry_id
+    )
+    return entry.runtime_data
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the actions."""
+
+    async def start_session(call: ServiceCall) -> ServiceResponse:
+        coordinator = get_coordinator(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
+        fav = coordinator.resolve_favorite(call.data["favorite"])
+        quote = await coordinator.async_start(
+            fav.plate, call.data["duration"], dry_run=call.data["dry_run"]
+        )
+        return {
+            "plate": quote.plate,
+            "name": fav.name,
+            "start": quote.start.isoformat(),
+            "end": quote.end.isoformat(),
+            "duration_minutes": quote.duration_minutes,
+            "cost": quote.cost,
+            "saldo": quote.saldo,
+            "message": quote.message,
+            "started": quote.started,
+        }
+
+    async def stop_session(call: ServiceCall) -> ServiceResponse:
+        coordinator = get_coordinator(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
+        return {"stopped": await coordinator.async_stop(call.data.get("favorite"))}
+
+    hass.services.async_register(
+        DOMAIN, "start_session", start_session, START_SCHEMA, SupportsResponse.OPTIONAL
+    )
+    hass.services.async_register(
+        DOMAIN, "stop_session", stop_session, STOP_SCHEMA, SupportsResponse.OPTIONAL
+    )
+    return True
 
 
 async def async_setup_entry(
@@ -22,7 +104,7 @@ async def async_setup_entry(
             entry, unique_id=entry.data[CONF_USERNAME].strip().lower()
         )
     client = ParkeeractieClient(
-        async_get_clientsession(hass),
+        async_create_clientsession(hass),
         entry.data[CONF_USERNAME],
         entry.data[CONF_PASSWORD],
     )

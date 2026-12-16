@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .base import ParkeeractieEntity
 from .coordinator import ParkeeractieConfigEntry, ParkeeractieCoordinator
-from .sensor import hhmmss_to_seconds
+from .sensor import minutes_to_raw, time_balance
 
 PARALLEL_UPDATES = 0
 
@@ -41,7 +41,7 @@ class ParkingProblemSensor(ParkeeractieEntity, BinarySensorEntity):
         data = self.coordinator.data
         if (data.saldo or 0) <= 0:
             return "geen_geld"
-        if not hhmmss_to_seconds(data.current_time):
+        if not time_balance(data) and not any(p.unlimited_time for p in data.permits):
             return "geen_tijd"
         return "geen"
 
@@ -54,6 +54,6 @@ class ParkingProblemSensor(ParkeeractieEntity, BinarySensorEntity):
         data = self.coordinator.data
         return {
             "saldo": data.saldo,
-            "current_time": data.current_time,
+            "current_time": minutes_to_raw(time_balance(data)),
             "reason": self._reason,
         }

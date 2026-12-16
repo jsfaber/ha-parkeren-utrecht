@@ -1,0 +1,27 @@
+# Copy to <config>/custom_sentences/nl/parkeeractie.yaml and restart.
+language: nl
+intents:
+  ParkeeractieStartSession:
+    data:
+      - sentences:
+          - "meld {favorite} aan"
+          - "meld {favorite} aan voor {hours} uur"
+          - "meld {favorite} aan voor {minutes} minuten"
+          - "start parkeren voor {favorite}"
+  ParkeeractieStopSession:
+    data:
+      - sentences:
+          - "meld {favorite} af"
+          - "stop parkeren"
+          - "stop parkeren voor {favorite}"
+lists:
+  favorite:
+    wildcard: true
+  hours:
+    range:
+      from: 1
+      to: 12
+  minutes:
+    range:
+      from: 5
+      to: 720

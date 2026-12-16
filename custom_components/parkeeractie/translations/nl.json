@@ -8,6 +8,13 @@
           "username": "E-mailadres",
           "password": "Wachtwoord"
         }
+      },
+      "reauth_confirm": {
+        "title": "Parkeren Utrecht",
+        "description": "De parkeerapp weigert het wachtwoord van {username}. Vul het huidige wachtwoord in.",
+        "data": {
+          "password": "Wachtwoord"
+        }
       }
     },
     "error": {
@@ -16,16 +23,93 @@
       "captcha_required": "De parkeerapp vraagt om een reCAPTCHA; automatisch inloggen kan nu niet."
     },
     "abort": {
-      "already_configured": "Dit account is al ingesteld."
+      "already_configured": "Dit account is al ingesteld.",
+      "reauth_successful": "Het wachtwoord is bijgewerkt."
     }
   },
   "entity": {
     "binary_sensor": {
-      "parking_problem": { "name": "Parkeerprobleem" }
+      "parking_problem": {
+        "name": "Parkeerprobleem"
+      }
+    },
+    "button": {
+      "start_parking": {
+        "name": "Parkeren starten"
+      },
+      "stop_parking": {
+        "name": "Parkeren stoppen"
+      }
+    },
+    "number": {
+      "duration": {
+        "name": "Parkeerduur"
+      }
+    },
+    "select": {
+      "favorite": {
+        "name": "Favoriet"
+      }
     },
     "sensor": {
-      "saldo": { "name": "Saldo" },
-      "time_remaining": { "name": "Tijd resterend" }
+      "saldo": {
+        "name": "Saldo"
+      },
+      "time_remaining": {
+        "name": "Tijd resterend"
+      },
+      "active_sessions": {
+        "name": "Parkeersessies"
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_favorite": {
+      "message": "\"{favorite}\" is geen opgeslagen favoriet. Opgeslagen favorieten: {known}."
+    },
+    "invalid_duration": {
+      "message": "De duur moet tussen 1 en {max} minuten liggen."
+    },
+    "nothing_to_stop": {
+      "message": "Er is geen parkeersessie om te stoppen."
+    }
+  },
+  "services": {
+    "start_session": {
+      "name": "Parkeren starten",
+      "description": "Start vanaf nu een parkeersessie voor een opgeslagen favoriet. Dit kost echt saldo; gebruik proefberekening om eerst de kosten te zien.",
+      "fields": {
+        "favorite": {
+          "name": "Favoriet",
+          "description": "Naam of kenteken van een favoriet uit het account."
+        },
+        "duration": {
+          "name": "Duur",
+          "description": "Minuten vanaf nu (1 tot 720)."
+        },
+        "dry_run": {
+          "name": "Proefberekening",
+          "description": "Alleen de kosten berekenen; de sessie niet starten."
+        },
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Alleen nodig bij meer dan één account."
+        }
+      }
+    },
+    "stop_session": {
+      "name": "Parkeren stoppen",
+      "description": "Stopt de parkeersessies van een favoriet, of alle sessies.",
+      "fields": {
+        "favorite": {
+          "name": "Favoriet",
+          "description": "Naam of kenteken. Leeg laten om alle sessies te stoppen."
+        },
+        "config_entry_id": {
+          "name": "Account",
+          "description": "Alleen nodig bij meer dan één account."
+        }
+      }
     }
   }
 }

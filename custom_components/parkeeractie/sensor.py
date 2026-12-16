@@ -9,21 +9,28 @@ from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .api import Overview
 from .base import ParkeeractieEntity
 from .coordinator import ParkeeractieConfigEntry, ParkeeractieCoordinator
 
 PARALLEL_UPDATES = 0
 
 
-def hhmmss_to_seconds(raw: str | None) -> int | None:
-    """Convert an HH:MM:SS string to seconds."""
-    if not isinstance(raw, str):
-        return None
-    try:
-        h, m, s = (int(x) for x in raw.split(":"))
-    except ValueError:
-        return None
-    return h * 3600 + m * 60 + s
+def time_balance(data: Overview) -> int | None:
+    """Minutes left on the first permit that has a time balance."""
+    return next(
+        (
+            p.time_balance_minutes
+            for p in data.permits
+            if p.time_balance_minutes is not None
+        ),
+        None,
+    )
+
+
+def minutes_to_raw(minutes: int | None) -> str | None:
+    """Format minutes as HH:MM:00, like the old sensor did."""
+    return None if minutes is None else f"{minutes // 60:02d}:{minutes % 60:02d}:00"
 
 
 async def async_setup_entry(
@@ -33,7 +40,13 @@ async def async_setup_entry(
 ) -> None:
     """Set up the sensors."""
     coordinator = entry.runtime_data
-    async_add_entities([SaldoSensor(coordinator), TimeRemainingSensor(coordinator)])
+    async_add_entities(
+        [
+            SaldoSensor(coordinator),
+            TimeRemainingSensor(coordinator),
+            ActiveSessionsSensor(coordinator),
+        ]
+    )
 
 
 class SaldoSensor(ParkeeractieEntity, SensorEntity):
@@ -53,7 +66,7 @@ class SaldoSensor(ParkeeractieEntity, SensorEntity):
 
 
 class TimeRemainingSensor(ParkeeractieEntity, SensorEntity):
-    """Remaining time of the active session or permit."""
+    """Remaining time balance of the permit."""
 
     _attr_translation_key = "time_remaining"
     _attr_device_class = SensorDeviceClass.DURATION
@@ -65,13 +78,41 @@ class TimeRemainingSensor(ParkeeractieEntity, SensorEntity):
 
     @property
     def native_value(self) -> float:
-        secs = hhmmss_to_seconds(self.coordinator.data.current_time)
-        return 0 if secs is None else round(secs / 3600, 2)
+        minutes = time_balance(self.coordinator.data)
+        return 0 if minutes is None else round(minutes / 60, 2)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        raw = self.coordinator.data.current_time
+        minutes = time_balance(self.coordinator.data)
         return {
-            "raw": raw or "00:00:00",
-            "time_applicable": hhmmss_to_seconds(raw) is not None,
+            "raw": minutes_to_raw(minutes) or "00:00:00",
+            "time_applicable": minutes is not None,
+        }
+
+
+class ActiveSessionsSensor(ParkeeractieEntity, SensorEntity):
+    """Number of running and planned sessions."""
+
+    _attr_translation_key = "active_sessions"
+
+    def __init__(self, coordinator: ParkeeractieCoordinator) -> None:
+        super().__init__(coordinator, "active_sessions")
+
+    @property
+    def native_value(self) -> int:
+        return len(self.coordinator.data.sessions)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "sessions": [
+                {
+                    "plate": s.plate,
+                    "name": s.name,
+                    "start": s.start and s.start.isoformat(),
+                    "end": s.end and s.end.isoformat(),
+                    "active": s.active,
+                }
+                for s in self.coordinator.data.sessions
+            ]
         }

@@ -1,0 +1,25 @@
+# Copy to <config>/custom_sentences/en/parkeeractie.yaml and restart.
+language: en
+intents:
+  ParkeeractieStartSession:
+    data:
+      - sentences:
+          - "(start parking|park) [for] {favorite}"
+          - "(start parking|park) [for] {favorite} for {hours} hour[s]"
+          - "(start parking|park) [for] {favorite} for {minutes} minutes"
+  ParkeeractieStopSession:
+    data:
+      - sentences:
+          - "stop parking"
+          - "stop parking [for] {favorite}"
+lists:
+  favorite:
+    wildcard: true
+  hours:
+    range:
+      from: 1
+      to: 12
+  minutes:
+    range:
+      from: 5
+      to: 720

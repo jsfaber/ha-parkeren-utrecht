@@ -1,0 +1,32 @@
+start_session:
+  fields:
+    favorite:
+      required: true
+      example: Oma
+      selector:
+        text:
+    duration:
+      default: 60
+      selector:
+        number:
+          min: 1
+          max: 720
+          unit_of_measurement: min
+    dry_run:
+      default: false
+      selector:
+        boolean:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: parkeeractie
+stop_session:
+  fields:
+    favorite:
+      example: Oma
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: parkeeractie
