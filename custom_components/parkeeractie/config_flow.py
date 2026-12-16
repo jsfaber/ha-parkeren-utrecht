@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import logging
 from typing import Any
 
 from aiohttp import ClientError
@@ -19,6 +20,8 @@ from homeassistant.helpers.selector import (
 
 from .api import AuthError, CaptchaRequiredError, ParkeeractieClient, ParkeeractieError
 from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 PASSWORD_SCHEMA = vol.Schema(
     {
@@ -50,7 +53,8 @@ class ParkeeractieConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         try:
             await client.login()
-        except AuthError:
+        except AuthError as err:
+            _LOGGER.warning("%s", err)
             return {"base": "invalid_auth"}
         except CaptchaRequiredError:
             return {"base": "captcha_required"}

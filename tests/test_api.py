@@ -29,6 +29,12 @@ CSRF = "csrf-token-123"
 Z_DATE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:00\.000Z$")
 LOGIN_PATH = "/Account/Login"
 PLAN_PATH = "/Customer/PlanSession/Index/"
+FINISH_PATH = "/Account/FinishLogin"
+SALDO_PATH = "/Customer/Saldo/Index/"
+ERROR_PATH = "/Error/Error"
+SESSIONS_PATH = "/Customer/SessionsOverview/Index/"
+# Requests the real site only answers after their own page was loaded.
+NEEDS_PAGE = {"/Customer/SessionsOverview/GetParkingSessions/": SESSIONS_PATH}
 FILTER = {"cstId": 5, "vstId": None, "searchString": None, "pageSize": 10}
 PLATES = {
     11: [
@@ -40,7 +46,6 @@ PLATES = {
 # Paths that answer with a FakeSite attribute.
 ANSWERS = {
     "/General/GetExpirationTimeInSeconds": "seconds_left",
-    "/Customer/PermitsOverview/GetPermits": "permits",
     "/Customer/SessionsOverview/GetParkingSessions/": "sessions",
     "/Customer/PlanSession/GetBalanceInfo": "balance_info",
     "/Customer/PlanSession/CalculateBalance": "calculate",
@@ -62,6 +67,8 @@ class FakeSite:
     seconds_left: Any = 300.0
     show_captcha: bool = False
     valid_tokens: set[str] = field(default_factory=set)
+    pending_tokens: set[str] = field(default_factory=set)
+    pages_seen: set[str] = field(default_factory=set)
     password_posts: int = 0
     extend_calls: int = 0
     permits: list[Any] = field(
@@ -127,7 +134,7 @@ class FakeSite:
     @web.middleware
     async def auth(self, request: web.Request, handler: Any) -> web.StreamResponse:
         """Redirect unauthenticated requests to the login page."""
-        if request.path != "/" and not self.authed(request):
+        if request.path not in ("/", FINISH_PATH) and not self.authed(request):
             raise web.HTTPFound(LOGIN_PATH)
         return await handler(request)
 
@@ -145,14 +152,24 @@ class FakeSite:
             form.get("__RequestVerificationToken") == CSRF
             and form.get("Email") == EMAIL
             and form.get("Password") == PASSWORD
+            and {"ReturnUrl", "ShowCaptcha", "ScreenWidth", "ScreenHeight"} <= set(form)
         ):
             token = f"t{self.password_posts}"
-            self.valid_tokens.add(token)
-            self.seconds_left = 420.0
-            resp = web.HTTPFound(PLAN_PATH)
-            resp.set_cookie("auth", token)
-            raise resp
+            self.pending_tokens.add(token)
+            raise web.HTTPFound(f"{FINISH_PATH}?ticket={token}")
         return self.login_page()
+
+    async def finish_login(self, request: web.Request) -> web.StreamResponse:
+        """Hand out the session cookie at the redirect target, then go on."""
+        token = request.query.get("ticket", "")
+        if token not in self.pending_tokens:
+            raise web.HTTPFound(LOGIN_PATH)
+        self.pending_tokens.discard(token)
+        self.valid_tokens.add(token)
+        self.seconds_left = 420.0
+        resp = web.HTTPFound(PLAN_PATH)
+        resp.set_cookie("auth", token)
+        raise resp
 
     async def page(self, request: web.Request) -> web.Response:
         """Serve the plan or sessions page with its embedded models."""
@@ -164,8 +181,11 @@ class FakeSite:
             }
             body = _init("customerLayout", {"menu": []}, "5, ")
             body += _init("planSession", model)
+        elif request.path == SALDO_PATH:
+            body = _init("saldo", {"moneyBalance": 12.5, "permits": self.permits})
         else:
             body = _init("sessionsOverview", {"parkingSessionsFilter": FILTER})
+        self.pages_seen.add(request.path)
         return web.Response(text=f"<script>{body}</script>", content_type="text/html")
 
     async def record(self, request: web.Request) -> Any:
@@ -194,6 +214,11 @@ class FakeSite:
     async def answer(self, request: web.Request) -> web.Response:
         """Record the request and answer with the configured attribute."""
         name = ANSWERS[request.path]
+        page = NEEDS_PAGE.get(request.path)
+        if page and page not in self.pages_seen:
+            # Like the real site: its error page, when the page was skipped.
+            raise web.HTTPFound(ERROR_PATH)
+        self.pages_seen.discard(page)
         if request.method == "POST":
             await self.record(request)
         value = getattr(self, name)
@@ -206,8 +231,10 @@ class FakeSite:
         app = web.Application(middlewares=[self.auth])
         app.router.add_get("/", self.root_get)
         app.router.add_post("/", self.root_post)
+        app.router.add_get(FINISH_PATH, self.finish_login)
         app.router.add_get(PLAN_PATH, self.page)
-        app.router.add_get("/Customer/SessionsOverview/Index/", self.page)
+        app.router.add_get(SESSIONS_PATH, self.page)
+        app.router.add_get(SALDO_PATH, self.page)
         app.router.add_post("/General/ExtendTicketExpirationTime", self.extend)
         app.router.add_post("/Customer/PlanSession/GetLicensePlates", self.plates)
         for path in ANSWERS:

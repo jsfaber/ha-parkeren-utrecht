@@ -75,12 +75,18 @@ class StartSessionIntent(intent.IntentHandler):
             who = fav.name or fav.plate
             until = dt_util.as_local(quote.end).strftime("%H:%M")
             cost = "" if quote.cost is None else f"{quote.cost:.2f}"
+            # The site's own remarks (end time shortened, paid hours) are spoken too.
+            note = f" {quote.message}" if quote.message else ""
             if dutch:
-                return f"{who} is aangemeld tot {until}." + (
-                    f" Kosten: {cost.replace('.', ',')} euro." if cost else ""
+                return (
+                    f"{who} is aangemeld tot {until}."
+                    + (f" Kosten: {cost.replace('.', ',')} euro." if cost else "")
+                    + note
                 )
-            return f"Parking started for {who} until {until}." + (
-                f" Cost: {cost} euro." if cost else ""
+            return (
+                f"Parking started for {who} until {until}."
+                + (f" Cost: {cost} euro." if cost else "")
+                + note
             )
 
         return await _respond(intent_obj, start)

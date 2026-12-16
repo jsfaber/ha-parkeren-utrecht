@@ -20,6 +20,7 @@ import logging
 import math
 import re
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urljoin
 
 from aiohttp import ClientTimeout
 
@@ -31,7 +32,10 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 _TIMEOUT = ClientTimeout(total=30)
-_AJAX = {"X-Requested-With": "XMLHttpRequest"}
+_AJAX = {
+    "X-Requested-With": "XMLHttpRequest",
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+}
 _JSON = {**_AJAX, "Content-Type": "application/json; charset=utf-8"}
 # The site only extends a session that has less than this many seconds left.
 _EXTEND_BELOW = 120
@@ -197,7 +201,8 @@ class ParkeeractieClient:
         self._password = password
         self._base = base_url.rstrip("/")
         self._lock = asyncio.Lock()
-        self._sessions_filter: dict[str, Any] | None = None
+        self._location: str | None = None  # Location header of the last response
+        self._last = ""  # the last request and its answer, for error messages
 
     async def login(self) -> None:
         """
@@ -275,7 +280,11 @@ class ParkeeractieClient:
             except _NotLoggedInError:
                 _LOGGER.debug("Session lost during request, logging in again")
                 await self._login()
-                return await operation()
+                try:
+                    return await operation()
+                except _NotLoggedInError as err:
+                    # Name the request, or this is impossible to diagnose.
+                    raise ParkeeractieError(f"{err} ({self._last})") from None
 
     async def _ensure_session(self) -> None:
         # ponytail: keep-alive rides on the 6-minute poll; a manual start
@@ -324,22 +333,30 @@ class ParkeeractieClient:
             "ReturnUrl": login.get("returnUrl") or "",
             "ShowCaptcha": "False",
             "ScreenWidth": "1920",
+            "ScreenHeight": "1080",
         }
-        # Redirects are not followed here: a 307/308 would re-send the password
-        # to wherever the redirect points.
-        status, text = await self._request(
-            "POST", "/", data=form, headers={"Referer": f"{self._base}/"}
-        )
-        if 300 <= status < 400:
-            status, text = await self._request("GET", "/", follow=True)
+        status, text = await self._request("POST", "/", data=form)
+        if status in (301, 302, 303):
+            # Go where the site sends us, as a browser does; the login may only
+            # be completed there. Done by hand so the password is never re-sent
+            # (a 307/308 would) and never leaves this site.
+            target = urljoin(f"{self._base}/", self._location or "/")
+            if not target.startswith(f"{self._base}/"):
+                msg = "The parking site redirected the login to another site"
+                raise ParkeeractieError(msg)
+            status, text = await self._request(
+                "GET", target[len(self._base) :], follow=True
+            )
         payloads = _payloads(text)
         if _plan_model(payloads) is not None:
             return
         login = payloads.get("login")
         if status == 200 and login is not None:
             _raise_if_captcha(login)
-            msg = "The parking site rejected the e-mail address or password"
-            raise AuthError(msg)
+            msg = "The parking site rejected the login"
+            raise AuthError(
+                f"{msg}: {reason}" if (reason := _notifications(login)) else msg
+            )
         raise ParkeeractieError(
             f"Unexpected answer from the parking site after login (HTTP {status})"
         )
@@ -347,14 +364,14 @@ class ParkeeractieClient:
     # --- operations -------------------------------------------------------
 
     async def _fetch_overview(self) -> Overview:
-        model, area = await self._get_plan_model()
-        permits = await self._get_permits()
+        saldo, permits = await self._get_saldo()
+        _model, area = await self._get_plan_model()
         favorites: dict[str, Favorite] = {}
         for permit in permits:
             for favorite in await self._get_favorites(area, permit.id):
                 favorites.setdefault(favorite.plate, favorite)
         return Overview(
-            saldo=_number(model["addItem"].get("saldo")),
+            saldo=saldo,
             permits=permits,
             favorites=tuple(favorites.values()),
             sessions=await self._get_sessions(),
@@ -368,10 +385,11 @@ class ParkeeractieClient:
         permit_id: int | None,
         dry_run: bool,  # noqa: FBT001
     ) -> Quote:
+        permit_ids = [permit.id for permit in (await self._get_saldo())[1]]
+        # The plan page is loaded right before its own requests, as a browser does.
         model, area = await self._get_plan_model()
         add: dict[str, Any] = dict(model["addItem"])
 
-        permit_ids = [permit.id for permit in await self._get_permits()]
         if permit_id is None:
             if len(permit_ids) != 1:
                 msg = "This account has several permits; choose one"
@@ -453,13 +471,17 @@ class ParkeeractieClient:
         )
         return model, area
 
-    async def _get_permits(self) -> tuple[Permit, ...]:
-        rows = await self._get_json("/Customer/PermitsOverview/GetPermits")
-        if not isinstance(rows, list):
+    async def _get_saldo(self) -> tuple[float | None, tuple[Permit, ...]]:
+        """Return the money balance and the permits from the Saldo page."""
+        payloads = await self._get_page("/Customer/Saldo/Index/")
+        model = next(
+            (p for p in payloads.values() if isinstance(p.get("permits"), list)), None
+        )
+        if model is None:
             msg = "Unexpected permit list from the parking site"
             raise ParkeeractieError(msg)
         permits = []
-        for row in rows:
+        for row in model["permits"]:
             try:
                 permit_id = int(row["permitId"])
             except KeyError, TypeError, ValueError:
@@ -476,7 +498,7 @@ class ParkeeractieClient:
                     unlimited_time=row.get("unlimitedTimeBalance") is True,
                 )
             )
-        return tuple(permits)
+        return _number(model.get("moneyBalance")), tuple(permits)
 
     async def _get_favorites(self, area: str, permit_id: int) -> list[Favorite]:
         result = await self._post_json(
@@ -493,22 +515,21 @@ class ParkeeractieClient:
         ]
 
     async def _get_sessions(self) -> tuple[ParkingSession, ...]:
-        if self._sessions_filter is None:
-            payloads = await self._get_page("/Customer/SessionsOverview/Index/")
-            found = next(
-                (
-                    p["parkingSessionsFilter"]
-                    for p in payloads.values()
-                    if isinstance(p.get("parkingSessionsFilter"), dict)
-                ),
-                None,
-            )
-            if found is None:
-                msg = "The parking site's sessions page was not recognised"
-                raise ParkeeractieError(msg)
-            self._sessions_filter = found
+        # The page is loaded before every request for its rows, as a browser does.
+        payloads = await self._get_page("/Customer/SessionsOverview/Index/")
+        sessions_filter = next(
+            (
+                p["parkingSessionsFilter"]
+                for p in payloads.values()
+                if isinstance(p.get("parkingSessionsFilter"), dict)
+            ),
+            None,
+        )
+        if sessions_filter is None:
+            msg = "The parking site's sessions page was not recognised"
+            raise ParkeeractieError(msg)
         form = {"skip": "0", "take": "10", "requireTotalCount": "true"}
-        for key, value in self._sessions_filter.items():
+        for key, value in sessions_filter.items():
             form[key] = _form_value(value)
         status, text = await self._request(
             "POST",
@@ -540,12 +561,20 @@ class ParkeeractieClient:
             method,
             self._base + path,
             data=data,
-            headers={**HEADERS, **(headers or {})},
+            headers={**HEADERS, "Referer": f"{self._base}/", **(headers or {})},
             allow_redirects=follow,
             timeout=_TIMEOUT,
         ) as resp:
             text = await resp.text()
+            self._location = resp.headers.get("Location")
+            self._last = f"{method} {_no_query(path)} answered HTTP {resp.status}"
+            if self._location:
+                self._last += f" to {_no_query(self._location)}"
             _LOGGER.debug("%s %s -> %s", method, path, resp.status)
+            if 300 <= resp.status < 400 and "/error" in (self._location or "").lower():
+                raise ParkeeractieError(
+                    f"The parking site reported an error ({self._last})"
+                )
             return resp.status, text
 
     async def _get_page(self, path: str) -> dict[str, dict[str, Any]]:
@@ -564,6 +593,10 @@ class ParkeeractieClient:
 
 
 # --- parsing helpers -------------------------------------------------------
+
+
+def _no_query(url: str) -> str:
+    return url.split("?", maxsplit=1)[0]
 
 
 def _raise_if_logged_out(status: int, text: str) -> None:

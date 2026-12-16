@@ -281,6 +281,27 @@ async def test_start_intent(
     assert speech.startswith("Oma is aangemeld tot ")
     assert speech.endswith("Kosten: 1,20 euro.")
 
+    # The site's own remark (for example a shortened end time) is spoken too.
+    client.start_session.side_effect = None
+    client.start_session.return_value = Quote(
+        "AB-12-CD",
+        dt_util.utcnow(),
+        end,
+        30,
+        None,
+        None,
+        "Eindtijd aangepast.",
+        started=True,
+    )
+    response = await intent.async_handle(
+        hass,
+        "test",
+        "ParkeeractieStartSession",
+        {"favorite": {"value": "Oma"}},
+        language="nl",
+    )
+    assert response.speech["plain"]["speech"].endswith(". Eindtijd aangepast.")
+
     response = await intent.async_handle(
         hass,
         "test",
